@@ -30,6 +30,7 @@ jobs:
       - name: Run Pytest
         env:
           GROQ_API_KEY: "dummy-groq-key-for-ci"
+          HF_TOKEN: "dummy-hf-token-for-ci"
         run: uv run pytest tests/ -v
 
   build:
