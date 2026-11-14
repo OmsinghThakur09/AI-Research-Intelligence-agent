@@ -31,6 +31,7 @@ jobs:
         env:
           GROQ_API_KEY: "dummy-groq-key-for-ci"
           HF_TOKEN: "dummy-hf-token-for-ci"
+          DATABASE_URL: "sqlite:///./test.db"
         run: uv run pytest tests/ -v
 
   build:
