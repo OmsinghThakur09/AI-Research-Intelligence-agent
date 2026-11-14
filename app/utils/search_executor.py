@@ -4,6 +4,7 @@ simple search executor that searches web via Tavily search api
 """
 
 from tavily import TavilyClient
+
 from config import TAVILY_API_KEY
 
 

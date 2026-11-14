@@ -17,8 +17,9 @@ several very different query types (consumer trend lists, forum threads,
 academic papers, biomedical literature with citation lists, tech blogs).
 """
 
-import pandas as pd
 import re
+
+import pandas as pd
 
 # Boilerplate patterns are matched against WHOLE LINES ONLY (via fullmatch),
 # applied BEFORE whitespace is collapsed. This prevents a single nav/footer
@@ -106,7 +107,7 @@ def _is_boilerplate_line(line: str) -> bool:
     # Check for markdown table rows (starts with or contains multiple pipes)
     if "|" in stripped and stripped.count("|") > 2:
         return True
-    if stripped.startswith("---") or stripped.startswith("|"):
+    if stripped.startswith(("---", "|")):
         return True
 
     # strip markdown heading markers ("#", "##", "###" ...) before matching,

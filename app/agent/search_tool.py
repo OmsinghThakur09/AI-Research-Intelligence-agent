@@ -8,8 +8,8 @@ fetch_full_pages() — used when the sufficiency check decides a source's
 snippet is too thin to answer from.
 """
 
-from langchain_community.utilities.tavily_search import TavilySearchAPIWrapper
 from tavily import TavilyClient
+
 from config import TAVILY_API_KEY
 
 EXCLUDED_RESEARCH_DOMAINS = [
@@ -18,7 +18,7 @@ EXCLUDED_RESEARCH_DOMAINS = [
     "answers.yahoo.com",
     "4chan.org",
     "reddit.com",
-    "old.reddit.com"
+    "old.reddit.com",
     # Low-effort tutorial/content farms & self-publishing platforms
     "ehow.com",
     "wikihow.com",
@@ -44,7 +44,6 @@ EXCLUDED_RESEARCH_DOMAINS = [
     "mirror.co.uk",
 ]
 
-_tavily = TavilySearchAPIWrapper(tavily_api_key=TAVILY_API_KEY)  # type: ignore
 _tavily_client = TavilyClient(
     api_key=TAVILY_API_KEY
 )  # used only for full-page extraction

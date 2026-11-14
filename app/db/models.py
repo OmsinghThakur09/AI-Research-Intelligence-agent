@@ -1,10 +1,11 @@
 # app/db/models.py
 
 # declaring database schemas using SQLAlchemy, every other component of agent(api, RAG pipeline, etc) will use this to manupulate data from db.
-from sqlalchemy import Integer, String, Text, DateTime, ForeignKey
+import uuid
+
+from sqlalchemy import DateTime, ForeignKey, Integer, String, Text
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import DeclarativeBase, mapped_column
-import uuid
 from sqlalchemy.sql import func
 
 

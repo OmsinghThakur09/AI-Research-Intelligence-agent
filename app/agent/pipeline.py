@@ -1,23 +1,26 @@
 # app/agent/pipeline.py
 
-from app.db.queries import (
-    save_user_query,
-    save_documents,
-    save_sources,
-    update_query_status,
-    save_agent_actions,
-    update_error_message,
-)
+import uuid
+
+from langsmith import traceable
+
+from app.agent.parser import parse_agent_output
 from app.agent.search_agent import (
-    run_agent,
     get_conversation_context,
+    run_agent,
     save_answer_to_memory,
 )
-from app.agent.parser import parse_agent_output
-from app.utils.cleaner import clean
+from app.db.queries import (
+    save_agent_actions,
+    save_documents,
+    save_sources,
+    save_user_query,
+    update_error_message,
+    update_query_status,
+)
+from app.rag.chain import build_llm_call, retrieve_by_subqueries
 from app.rag.ingestor import ingest_clean_text
-from app.rag.chain import retrieve_by_subqueries, build_llm_call
-import uuid
+from app.utils.cleaner import clean
 
 
 # generator function
@@ -132,6 +135,7 @@ def stream_research_pipeline(query: str, session_id: str | None = None):
 
 
 # normal function
+@traceable(name="Agent Pipeline Run")
 def run_research_pipeline(query: str, session_id: str | None = None):
     """
     complete pipeline from user query to final answer.

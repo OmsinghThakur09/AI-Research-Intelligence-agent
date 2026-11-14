@@ -1,18 +1,19 @@
 # app/api/routes.py
 "FastAPI wrapper of fully functional complete research agent pipeline"
 
-from fastapi import FastAPI, HTTPException
-from fastapi.responses import StreamingResponse
-from fastapi.middleware.cors import CORSMiddleware
+import json
 from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import text
-import json
 
-from app.db import queries as db
-from app.db.session import init_db, engine
-from app.rag.ingestor import get_vectorstore
 from app.agent.pipeline import run_research_pipeline, stream_research_pipeline
+from app.db import queries as db
+from app.db.session import engine, init_db
+from app.rag.ingestor import get_vectorstore
 
 
 @asynccontextmanager

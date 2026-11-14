@@ -5,10 +5,11 @@ input: clean_text + metadata
 vector store (stored embeddings of input)
 """
 
-from langchain_text_splitters import RecursiveCharacterTextSplitter
-from langchain_huggingface import HuggingFaceEmbeddings
-from langchain_chroma import Chroma
 import hashlib
+
+from langchain_chroma import Chroma
+from langchain_huggingface import HuggingFaceEmbeddings
+from langchain_text_splitters import RecursiveCharacterTextSplitter
 
 CHROMA_DIR = "./chroma_db"
 EMBEDDING_MODEL = "BAAI/bge-base-en-v1.5"
@@ -81,16 +82,3 @@ def ingest_clean_text(clean_text: list[str], metadata: list[dict]) -> None:
     if unique_chunks:
         vectorstore = get_vectorstore()
         vectorstore.add_documents(unique_chunks, ids=chunk_ids)
-
-
-def cleanup_chroma_memory(query_id: str) -> None:
-    "Deletes all vectors associated with a specific query from the disk database."
-
-    if not query_id:
-        return
-
-    vectorstore = get_vectorstore()
-    try:
-        vectorstore.delete(where={"query_id": query_id})
-    except Exception as e:
-        print(f"Warning: Failed to cleanup memory for {query_id}. Error: {e}")

@@ -1,14 +1,17 @@
 # app/rag/chain.py
 """builds both retrieval per sub-queries function and llm chain"""
 
-from langchain_core.prompts import ChatPromptTemplate
-from langchain_core.output_parsers import StrOutputParser
-from langchain_groq import ChatGroq
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from app.rag.ingestor import get_vectorstore
-from config import GROQ_API_KEY
 from datetime import datetime
 from typing import Any
+from zoneinfo import ZoneInfo
+
+from langchain_core.output_parsers import StrOutputParser
+from langchain_core.prompts import ChatPromptTemplate
+from langchain_groq import ChatGroq
+
+from app.rag.ingestor import get_vectorstore
+from config import GROQ_API_KEY
 
 system_prompt = (
     """You are a research assistant. Answer the user's question using ONLY the provided context (the one exception is today's date, which always comes from this prompt). Today's current date is {current_date}
@@ -121,7 +124,11 @@ def build_llm_call():
     )
 
     chain = (
-        PROMPT.partial(current_date=datetime.now().strftime("%A, %B %d, %Y"))
+        PROMPT.partial(
+            current_date=datetime.now(ZoneInfo("Asia/Kolkata")).strftime(
+                "%A, %B %d, %Y"
+            )
+        )
         | llm_model
         | StrOutputParser()
     )

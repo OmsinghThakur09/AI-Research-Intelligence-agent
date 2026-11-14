@@ -1,11 +1,13 @@
 # app/db/session.py
 
 # python script to create engine and establish session
+import os
+
+from dotenv import load_dotenv
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
+
 from app.db.models import Base
-import os
-from dotenv import load_dotenv
 
 load_dotenv()
 

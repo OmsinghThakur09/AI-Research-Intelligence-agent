@@ -1,9 +1,10 @@
 # app/db/queries.py
 
 # script for qureies that will be used again and again in this project
-from app.db.models import Query, Document, Source, AgentAction
-from app.db.session import Sessionlocal
 import uuid
+
+from app.db.models import AgentAction, Document, Query, Source
+from app.db.session import Sessionlocal
 
 
 def save_user_query(question: str) -> uuid.UUID:

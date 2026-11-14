@@ -13,14 +13,13 @@ Streamlit frontend for the AI Research Agent.
 """
 
 import json
+import os
 import re
 import time
 from urllib.parse import urlparse
 
 import requests
 import streamlit as st
-
-import os
 
 API_URL = os.getenv("BACKEND_URL", "http://localhost:8000")
 
@@ -336,10 +335,9 @@ if st.session_state.pending_query and st.session_state.is_generating:
 
                     if raw_line.startswith("data:"):
                         data_str = raw_line.split("data:", 1)[1]
-                        if data_str.startswith(" "):
-                            data_str = data_str[
-                                1:
-                            ]  # drop only the SSE separator space; keep the token's own spacing
+                        data_str = data_str.removeprefix(
+                            " "
+                        )  # drop only the SSE separator space; keep the token's own spacing
 
                         if current_event == "session":
                             data = json.loads(data_str)

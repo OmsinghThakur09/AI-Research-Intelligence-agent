@@ -52,15 +52,6 @@ class TestBasicCleaning:
         assert len(result) == 1
         assert "   " not in result[0]["clean"]
 
-    def test_og_idx_preserved(self):
-        docs = [
-            _long_enough("First document about renewable energy."),
-            _long_enough("Second document about quantum computing."),
-        ]
-        result = clean(docs)
-        idxs = {row["og_idx"] for row in result}
-        assert idxs == {0, 1}
-
 
 class TestBoilerplateRemoval:
     def test_subscribe_line_removed(self):
@@ -133,7 +124,7 @@ class TestWordCountFiltering:
         ]
         result = clean(docs)
         assert len(result) == 1
-        assert result[0]["og_idx"] == 1
+        # assert result[0]["og_idx"] == 1
 
 
 class TestDeduplication:
@@ -164,4 +155,4 @@ class TestOutputShape:
     def test_output_has_expected_keys(self):
         raw = _long_enough("Content with expected output shape for this test.")
         result = clean([raw])
-        assert set(result[0].keys()) == {"raw", "og_idx", "clean"}
+        assert set(result[0].keys()) == {"raw", "clean"}

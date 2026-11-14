@@ -3,8 +3,10 @@
 classifying user query into 'deep' and 'simple' research depth and desciding whether query topic requires research or not
 """
 
-from groq import Groq
 import json
+
+from groq import Groq
+
 from config import GROQ_API_KEY
 
 
