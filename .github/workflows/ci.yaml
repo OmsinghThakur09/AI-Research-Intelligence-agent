@@ -28,6 +28,8 @@ jobs:
         run: uv run mypy app/
 
       - name: Run Pytest
+        env:
+          GROQ_API_KEY: "dummy-groq-key-for-ci"
         run: uv run pytest tests/ -v
 
   build:
