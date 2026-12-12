@@ -12,7 +12,7 @@ from langchain_huggingface import HuggingFaceEmbeddings
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 
 CHROMA_DIR = "./chroma_db"
-EMBEDDING_MODEL = "BAAI/bge-base-en-v1.5"
+EMBEDDING_MODEL = "BAAI/bge-small-en-v1.5"
 
 # module-level cache so the embedding model is loaded ONCE per process,
 # not on every get_vectorstore() call
