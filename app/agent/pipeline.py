@@ -24,6 +24,7 @@ from app.utils.cleaner import clean
 
 
 # generator function
+@traceable(name="Agent Pipeline Run")
 def stream_research_pipeline(query: str, session_id: str | None = None):
     """
     generator function same as before but yields different events instead of complete final answer.
@@ -50,7 +51,7 @@ def stream_research_pipeline(query: str, session_id: str | None = None):
 
     try:
         # step 2: run search agent
-        agent_output, raw_content, sub_queries = run_agent(query, s_id)
+        agent_output, sub_queries = run_agent(query, s_id)
 
         # step 3: parse langgraph's agent output
         sources, raw_docs = parse_agent_output(agent_output)
@@ -65,12 +66,12 @@ def stream_research_pipeline(query: str, session_id: str | None = None):
         )
 
         # step 5: clean raw web page result into clean text
-        if len(raw_content) > 0:
-            # if escalated node returned full raw web page
-            for url, raw in raw_content:
-                for item in raw_docs:
-                    if item["url"] == url:
-                        item["content"] = raw
+        # if len(raw_content) > 0:
+        #     # if escalated node returned full raw web page
+        #     for url, raw in raw_content:
+        #         for item in raw_docs:
+        #             if item["url"] == url:
+        #                 item["content"] = raw
 
         raw_clean_dict = clean([row["content"] for row in raw_docs])
 
@@ -135,7 +136,6 @@ def stream_research_pipeline(query: str, session_id: str | None = None):
 
 
 # normal function
-@traceable(name="Agent Pipeline Run")
 def run_research_pipeline(query: str, session_id: str | None = None):
     """
     complete pipeline from user query to final answer.

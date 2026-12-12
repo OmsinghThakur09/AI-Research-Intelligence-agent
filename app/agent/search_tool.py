@@ -82,31 +82,30 @@ def web_search_executor(
                 "url": r.get("url"),
                 "title": r.get("title"),
                 "content": r.get("content", ""),
-                "raw_content": r.get("raw_content", "") if include_raw_content else "",
             }
         )
 
     return items
 
 
-def fetch_full_pages(urls: list[str]) -> dict[str, str]:
-    "fetch full raw page content for specific urls only. called only when the"
-    "sufficiency check finds a source's summarized content too thin to answer from."
-    "returns {url: raw_content}; missing/failed urls are simply absent from the dict."
+# def fetch_full_pages(urls: list[str]) -> dict[str, str]:
+#     "fetch full raw page content for specific urls only. called only when the"
+#     "sufficiency check finds a source's summarized content too thin to answer from."
+#     "returns {url: raw_content}; missing/failed urls are simply absent from the dict."
 
-    if not urls:
-        return {}
+#     if not urls:
+#         return {}
 
-    try:
-        response = _tavily_client.extract(urls=urls)
-    except Exception:
-        return {}
+#     try:
+#         response = _tavily_client.extract(urls=urls)
+#     except Exception:
+#         return {}
 
-    fetched = {}
-    for item in response.get("results", []):
-        url = item.get("url")
-        content = item.get("raw_content", "")
-        if url and content:
-            fetched[url] = content
+#     fetched = {}
+#     for item in response.get("results", []):
+#         url = item.get("url")
+#         content = item.get("raw_content", "")
+#         if url and content:
+#             fetched[url] = content
 
-    return fetched
+#     return fetched

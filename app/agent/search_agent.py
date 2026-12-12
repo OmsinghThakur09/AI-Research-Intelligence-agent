@@ -2,13 +2,10 @@
 
 """
 this script builds a langgraph agent that optimizes the user's query, searches
-the optimized sub-queries over the web concurrently, then runs a deterministic
-(non-LLM) sufficiency check that decides whether the collected content is
-enough or whether the top thin sources need their full page fetched.
-
+the optimized sub-queries over the web concurrently, returns tavily's summarized snippet with its metadata.
 Flow:
     START -> structural_check_node -> manage_history_node -> optimize_node
-    -> validity_node -> search_node -> check_and_escalate_node -> END
+    -> validity_node -> search_node -> END
 
 structural_check_node rejects empty/too-short/gibberish input before
 any LLM call is made, and validity_node halts the run right after
@@ -39,7 +36,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.graph.message import add_messages
 from pydantic import SecretStr
 
-from app.agent.search_tool import fetch_full_pages, web_search_executor
+from app.agent.search_tool import web_search_executor
 from config import GROQ_API_KEY
 
 MODEL = "openai/gpt-oss-20b"
@@ -48,12 +45,13 @@ conn = sqlite3.connect("checkpoints.sqlite", check_same_thread=False)
 memory = SqliteSaver(conn)
 
 MAX_QUERIES = 6
+
 # sufficiency / escalation thresholds
-SUFFICIENT_CHARS = (
-    10000  # combined snippet length across all sources considered "enough"
-)
-THIN_CHARS = 1000  # a source's snippet shorter than this is considered "thin"
-MAX_ESCALATE = 4  # fetch full page for at most this many thin sources per run
+# MIN_CHARS_PER_QUERY = 1600      # per sub-query char floor
+# MIN_GOOD_SOURCES_PER_QUERY = 2  # at least 2 non-thin, high-relevance snippets per sub-query
+# THIN_CHARS = 400                # genuinely stubby/truncated snippet
+# MIN_RELEVANCE_SCORE = 0.55      # only escalate high-relevance Tavily hits
+# MAX_ESCALATE = 2               # cap full-page fetches at 3 per run
 
 MIN_WORDS_COUNT = 3  # user query must contain minimum word count
 
@@ -72,7 +70,7 @@ class AgentState(TypedDict):
     search_results: list
     topic_valid: bool
     time_range: str
-    raw_content: list
+    # raw_content: list
     conversation_summary: str  # rolling summary of turns pushed out of the window
 
 
@@ -92,13 +90,17 @@ class OptimizerGenerationError(Exception):
     failed_generation flake)."""
 
 
+class TavilySearchAPIFailedError(Exception):
+    """raised by search_node when the search node recieves error message string from search tool"""
+
+
 OPTIMIZE_PROMPT_TEMPLATE = """You are a search query planner for a high-precision research agent.
 
 Today's date is: {current_date}
 
 Output JSON with exactly five keys, in this order: "sub_topics", "valid", "comparison_axis", "time_range", "queries".
 
-Input format: the input is either just the user's question, or some conversation context followed by a line starting with "Current question:". The context can contain "Conversation summary so far", "Previous user question" and "Previous answer" lines. Plan ONLY for the current question.
+Input format: the input is either just the user's question, or some conversation context followed by a line starting with "Current question:". The context can contain "Previous user question". Plan ONLY for the current question.
 Use the context only to resolve references (pronouns like "it" or "their", or phrases like "what about...", "and the other one") into a standalone question using the previous question's entities, before generating sub_topics and queries.
 If the current question is self-contained or about a different topic, ignore the context completely. Never copy numbers or claims from a previous answer into the queries.
 
@@ -331,18 +333,18 @@ def build_agent():
 
         all_messages = state["messages"]
         current_query = all_messages[-1].content
-        summary = state.get("conversation_summary", "")
+        # summary = state.get("conversation_summary", "")
 
         context_lines = []
         for m in all_messages[:-1]:
             if isinstance(m, HumanMessage):
                 context_lines.append(f"Previous user question: {m.content}")
-            elif isinstance(m, AIMessage):
-                context_lines.append(f"Previous answer: {m.content}")
+            # elif isinstance(m, AIMessage):
+            #     context_lines.append(f"Previous answer: {m.content}")
 
         context_block = ""
-        if summary:
-            context_block += f"Conversation summary so far: {summary}\n"
+        # if summary:
+        #     context_block += f"Conversation summary so far: {summary}\n"
         if context_lines:
             context_block += "\n".join(context_lines) + "\n"
 
@@ -435,61 +437,88 @@ def build_agent():
 
             for future in concurrent.futures.as_completed(future_to_query):
                 q = future_to_query[future]
-                try:
-                    items = future.result()
-                    metadata = []
-                    for item in items:
+
+                items = future.result()
+                if isinstance(items, str):
+                    results_by_query.append({"query": q, "error": items})
+                    raise TavilySearchAPIFailedError(
+                        f"tavily search api failed. error message:{items}"
+                    )
+                metadata = []
+                for item in items:
+                    if isinstance(item, dict):
                         url = item.get("url")
+
                         if url and url not in seen_urls:
                             seen_urls.add(url)
                             metadata.append(item)
-
-                    results_by_query.append({"query": q, "results": metadata})
-                except Exception as e:
-                    results_by_query.append({"query": q, "error": str(e)})
+                results_by_query.append({"query": q, "results": metadata})
 
         return {"search_results": results_by_query}
 
-    def check_and_escalate_node(state: AgentState):
-        "deterministic (non-LLM) sufficiency check: decides if collected snippets are"
-        "enough, and if not, fetches the full page for the top few thin sources only."
+    # def check_and_escalate_node(state: AgentState):
+    #     """Deterministic sufficiency check: evaluates each sub-query independently
+    #     and escalates only top-scoring thin URLs from under-covered sub-queries."""
 
-        results_by_query = state.get("search_results", [])
+    #     results_by_query = state.get("search_results", [])
+    #     all_results = []
+    #     escalation_candidates = []
 
-        all_results = [
-            r for item in results_by_query if "results" in item for r in item["results"]
-        ]
+    #     for item in results_by_query:
+    #         results = item.get("results", [])
+    #         all_results.extend(results)
 
-        # length of all fetched snippets
-        total_chars = sum(len(r["content"]) for r in all_results)
+    #         q_chars = sum(len(r.get("content", "")) for r in results)
+    #         good_sources = [
+    #             r for r in results
+    #             if len(r.get("content", "")) >= THIN_CHARS
+    #             and r.get("score", 1.0) >= MIN_RELEVANCE_SCORE
+    #         ]
 
-        escalated_urls = []
-        raw_content = []
-        if total_chars < SUFFICIENT_CHARS:
-            thin_sources = [r for r in all_results if len(r["content"]) < THIN_CHARS]
-            escalated_urls = [r["url"] for r in thin_sources if r["url"]][:MAX_ESCALATE]
+    #         # Escalate this sub-query ONLY if it lacks both enough text and 2 solid snippets
+    #         if q_chars < MIN_CHARS_PER_QUERY and len(good_sources) < MIN_GOOD_SOURCES_PER_QUERY:
+    #             thin = [
+    #                 r for r in results
+    #                 if len(r.get("content", "")) < THIN_CHARS
+    #                 and r.get("score", 1.0) >= MIN_RELEVANCE_SCORE
+    #                 and r.get("url")
+    #             ]
+    #             escalation_candidates.extend(thin)
 
-            if escalated_urls:
-                fetched = fetch_full_pages(escalated_urls)
-                for url, content in fetched.items():
-                    raw_content.append((url, content))
+    #     # Rank candidates by Tavily relevance score (highest first), deduplicate, and cap at MAX_ESCALATE
+    #     escalation_candidates.sort(key=lambda r: r.get("score", 0.0), reverse=True)
+    #     seen = set()
+    #     escalated_urls = []
+    #     for r in escalation_candidates:
+    #         url = r["url"]
+    #         if url not in seen:
+    #             seen.add(url)
+    #             escalated_urls.append(url)
+    #         if len(escalated_urls) >= MAX_ESCALATE:
+    #             break
 
-        summary_lines = [
-            f"Collected {len(all_results)} source(s), {total_chars} total snippet characters."
-        ]
-        if escalated_urls:
-            summary_lines.append(
-                f"Snippets were thin, fetched full page content for: {escalated_urls}"
-            )
-        else:
-            summary_lines.append(
-                "Snippet content judged sufficient, no full-page fetch needed."
-            )
+    #     raw_content = []
+    #     if escalated_urls:
+    #         fetched = fetch_full_pages(escalated_urls)
+    #         raw_content = list(fetched.items())
 
-        return {
-            "messages": [SystemMessage(content="\n".join(summary_lines))],
-            "raw_content": raw_content,
-        }
+    #     total_chars = sum(len(r.get("content", "")) for r in all_results)
+    #     summary_lines = [
+    #         f"Collected {len(all_results)} source(s), {total_chars} total snippet characters."
+    #     ]
+    #     if escalated_urls:
+    #         summary_lines.append(
+    #             f"Under-covered sub-query detected; fetched full pages for: {escalated_urls}"
+    #         )
+    #     else:
+    #         summary_lines.append(
+    #             "All sub-queries met snippet sufficiency; no full-page fetch needed."
+    #         )
+
+    #     return {
+    #         "messages": [SystemMessage(content="\n".join(summary_lines))],
+    #         "raw_content": raw_content,
+    #     }
 
     graph = StateGraph(AgentState)
     graph.add_node("structural_check_node", structural_check_node)
@@ -497,15 +526,14 @@ def build_agent():
     graph.add_node("optimize_node", optimize_query_node)
     graph.add_node("validity_node", validity_check_node)
     graph.add_node("search_node", search_node)
-    graph.add_node("check_and_escalate_node", check_and_escalate_node)
+    # graph.add_node("check_and_escalate_node", check_and_escalate_node)
 
     graph.add_edge(START, "structural_check_node")
     graph.add_edge("structural_check_node", "manage_history_node")
     graph.add_edge("manage_history_node", "optimize_node")
     graph.add_edge("optimize_node", "validity_node")
     graph.add_edge("validity_node", "search_node")
-    graph.add_edge("search_node", "check_and_escalate_node")
-    graph.add_edge("check_and_escalate_node", END)
+    graph.add_edge("search_node", END)
 
     compiled = graph.compile(checkpointer=memory)
     return compiled
@@ -523,10 +551,10 @@ def run_agent(query: str, session_id: str):
         config=config,
     )
 
-    raw_content = result.get("raw_content", [])
+    # raw_content = result.get("raw_content", [])
     sub_queries = result.get("optimized_queries", [])
 
-    return result, raw_content, sub_queries
+    return result, sub_queries
 
 
 def get_conversation_context(session_id: str) -> str:
