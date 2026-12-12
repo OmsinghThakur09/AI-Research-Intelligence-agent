@@ -1,6 +1,6 @@
 # 🔎 AI Research Intelligence Agent
 
-A Live, Full-stack, multi-agent research assistant that plans a query, searches the live web, retrieves grounded context, and streams a cited answer back to the user — built end-to-end as a portfolio project for AI/LLM engineering roles.
+A Live, Full-stack, research agent that plans a query, searches the live web, retrieves grounded context, and streams a cited answer back to the user — built end-to-end as a portfolio project for AI/LLM engineering roles.
 
 ![Python](https://img.shields.io/badge/python-3.12+-blue)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-Neon-4169E1)
@@ -24,6 +24,7 @@ A Live, Full-stack, multi-agent research assistant that plans a query, searches 
 - [Screenshots](#screenshots)
 - [Architecture](#architecture)
 - [Key Features](#key-features)
+- [Benchmarks & Retrieval Ablation Study](#benchmarks--retrieval-ablation-study)
 - [Tech Stack](#tech-stack)
 - [Project Structure](#project-structure)
 - [How It Works](#how-it-works)
@@ -41,11 +42,11 @@ A Live, Full-stack, multi-agent research assistant that plans a query, searches 
 ## Overview
 
 You ask a research question. The agent:
-1. **Breaks it down** into focused sub-topics and search-ready keyword queries.
-2. **Searches the live web** for each sub-topic concurrently.
-3. **Decides deterministically** whether it found enough — and digs deeper only where needed.
-4. **Cleans and embeds** what it found into a short-lived vector store.
-5. **Retrieves and streams** back a direct, cited answer.
+1. **Validates & remembers** — rejects malformed input pre-LLM and resolves follow-ups from a rolling LangGraph memory checkpoint.
+2. **Breaks it down** into focused sub-topics, comparison axes, and search-ready keyword queries.
+3. **Searches the live web** concurrently via Tavily, returning query-targeted excerpts (selected as the production default after a 40-query retrieval ablation study).
+4. **Cleans and embeds** what it found into a vector store.
+5. **Retrieves and streams** back a direct, cited answer over SSE.
 
 Every step is logged to Postgres, so any run can be replayed and audited after the fact. The app is fully Dockerized and deployed publicly, allowing it to be demoed without requiring VPN access or IP whitelisting.
 
@@ -71,42 +72,83 @@ Every step is logged to Postgres, so any run can be replayed and audited after t
 ```text
 User Query
    ↓
-Structural Validation        (reject empty / too short / gibberish input)
+Structural Validation          (reject empty / too short / gibberish input pre-LLM)
    ↓
-Conversation Memory Management (rolling window of recent turns + auto-summary, via LangGraph checkpoint)
+Conversation Memory Management (rolling 4-turn window + auto-summary via LangGraph SQLite checkpoint)
    ↓
-Query Optimization           (LLM planner → sub-topics + dense keyword queries, resolved against conversation history)
+Query Optimization             (LLM planner → sub-topics + dense keyword queries + dynamic time_range)
    ↓
-Topic Validity Check         (bail out early if the topic doesn't exist)
+Topic Validity Check           (bail out early if the topic doesn't exist)
    ↓
-Concurrent Web Search        (Tavily, one thread per sub-query)
+Concurrent Web Search          (Tavily, one thread per sub-query; snippet-only default per 40-query ablation)
    ↓
-Sufficiency Check + Escalation   (fetch full pages only for thin sources)
+Content Cleaning               (strip boilerplate, dedupe, drop junk)
    ↓
-Content Cleaning             (strip boilerplate, dedupe, drop junk)
+Vector Ingestion               (ChromaDB, scoped to this exact query_id + session_id)
    ↓
-Vector Ingestion             (ChromaDB, scoped to this exact query)
+Context Retrieval              (per sub-query similarity search)
    ↓
-Context Retrieval            (per sub-query similarity search)
+Streaming Answer Generation    (Groq LLM, grounded + inline cited)
    ↓
-Streaming Answer Generation  (Groq LLM, grounded + cited)
-   ↓
-Cited Answer + Cleanup
+Cited Answer + Ephemeral Cleanup
 ```
-*The first six stages run inside a **LangGraph** state machine; the rest is orchestrated by the pipeline layer around it.*
+*The first five stages run inside a **LangGraph** state machine; the rest is orchestrated by the pipeline layer around it.*
 
 ## Key Features
 
-- 🧠 **LLM-driven query planning** — Turns a natural-language question into sub-topics, a comparison axis, and dense keyword queries tuned for both web search and vector retrieval.
-- ⚡ **Concurrent multi-source web search** — Via the Tavily API, with a curated exclude-list for low-quality domains.
-- ⚖️ **Deterministic sufficiency checks** — A non-LLM rule decides if enough content was gathered, escalating to full-page fetches only for specific thin sources.
+- 🧠 **LLM-driven query planning** — Turns a natural-language question into sub-topics, a comparison axis, dynamic recency filters (`time_range`), and dense keyword queries tuned for both web search and vector retrieval.
+- ⚡ **Concurrent multi-source web search** — Parallel Tavily search across sub-queries with URL deduplication and a curated exclude-list for low-quality domains.
+- 📊 **Ablation-backed retrieval strategy** — Empirically benchmarked 3 retrieval modes (always-full-page, heuristic sufficiency-gated scraping, and snippet-only) across 40 queries; shipped snippet-only as the production default after proving it maximized answer quality while cutting external calls by 73% and eliminating ChromaDB chunk dilution.
 - 🧹 **Robust content cleaning** — Strips navigation/boilerplate text, repeated spam lines, citation clutter, and near-duplicate documents before reaching the model.
 - 🛡️ **Contamination-free retrieval** — Every chunk is tagged with `query_id` and `session_id`, ensuring context never leaks between questions.
 - 💬 **Streaming, cited answers** — Tokens stream to the UI over SSE. Every claim is attributed inline, hedged language is preserved, and disagreements between sources are surfaced.
-- 🧵 **Multi-turn conversational memory** — Follow-up questions (pronouns, "what about...", multi-hop comparisons) are resolved using a LangGraph-checkpointed rolling window of the last few turns plus an auto-summarized history of everything older, so context isn't lost as a conversation grows.
+- 🧵 **Multi-turn conversational memory** — Follow-up questions (pronouns, "what about...", multi-hop comparisons) are resolved using a LangGraph-checkpointed rolling window of the last 4 turns plus an auto-summarized history of everything older.
 - 🗄️ **Full audit trail** — Every query, document, source, and search action is logged to Postgres.
-- 🗑️ **Ephemeral vector store** — ChromaDB acts as scratch space and is wiped per query right after the answer is generated.
 - 🚀 **One-click public demo** — Dockerized and deployed on AWS for seamless recruiter access.
+
+## Benchmarks & Retrieval Ablation Study
+
+Rather than assuming more scraped text produces better answers, I evaluated three retrieval configurations across **40 queries** in two suites, scored on a 4-dimension **1–5 LLM-as-a-Judge rubric** (Factual Accuracy, Completeness, Citation Quality, Formatting Clarity):
+
+1. **General 30-Query Suite (Q1–Q30):** 29 active queries spanning 10 categories (stable factual, comparisons, time-sensitive news, multi-part, calculations, hypotheticals, multi-turn follow-ups, false premises, controversial topics) + 1 structural guardrail edge case (Q30).
+2. **Deep-Spec "Snippet-Killer" Suite (SK1–SK10):** 10 deliberately hard queries targeting exact paper ablation tables (FlashAttention-2, DeepSeek-R1, LoRA, MMLU-Pro), API/cloud quotas (PostgreSQL 16, AWS Lambda, PyTorch `MultiheadAttention`, FastAPI `BackgroundTasks`), and regulatory clauses (EU AI Act, NIST SP 800-53 Rev. 5).
+
+### Part 1: 30-Query General Suite (29 Active Queries + Q30 Guardrail)
+
+| Metric | Always Full-Page | Sufficiency-Gated Scraping | Always Snippets (Default) |
+|---|---|---|---|
+| **Content Quality (Acc + Comp, /5)** | 4.76 | **4.88** | **4.88** |
+| **Overall 4-Dim Quality (/5)** | 4.82 | 4.78 | **4.88** |
+| **Total External Calls (Search + Fetch)** | 266 (9.17/q) | 115 (3.97/q) | **73 (2.52/q)** (-73%) |
+| **Full-Page Fetches** | 199 (6.86/q) | 41 (1.41/q) | **0** |
+| **Tavily Credits Used** | 86 (2.97/q) | 96 (3.31/q) | **73 (2.52/q)** |
+| **Mean / Median Latency** | 53.65s / 26.26s* | 29.11s / 24.42s | **17.99s / 16.62s** |
+| **Queries w/ Logged Errors/Retries** | 11 / 29 (37.9%) | **4 / 29 (13.8%)** | 6 / 29 (20.7%) |
+
+*\*Note: `always_fullpage` Q1–Q12 ran prior to an internal concurrency fix (98.7s mean) before dropping to 21.8s mean on Q13–Q29, so latency comparisons focus on the controlled SK1–SK10 suite and call/credit counts.*
+
+**Guardrail & Reasoning Verification (100% Pass Rate across all modes):**
+- **Pre-LLM structural rejection (Q30):** Blocked invalid short input (`"Quantum computing?"`) in **0.11s** with **0 LLM/API calls**.
+- **False-premise detection (2/2):** Correctly refuted both Q27 (Artemis I uncrewed flight) and Q28 (2017 Transformer has no recurrence).
+- **Multi-turn memory resolution (2/2):** Resolved *"that mechanism"* (Q5) and *"that experiment"* (Q24) from the SQLite checkpointer.
+- **Quantitative calculations (2/2):** Computed exact 7B FP16 weight memory (14 GB, Q23) and NIF target gain (4.13, Q24).
+
+### Part 2: 10 Deep-Spec "Snippet-Killer" Suite (SK1–SK10)
+
+After tightening the sufficiency gate to evaluate coverage **per sub-query** with Tavily relevance-score ranking (`MIN_CHARS_PER_QUERY=2000`, `THIN_CHARS=600`, `MIN_RELEVANCE_SCORE=0.55`, `MAX_ESCALATE=3`), I re-tested Q20 and ran SK1–SK10 head-to-head:
+
+| Metric (SK1–SK10) | Tightened Sufficiency Check | Always Snippets (Default) | Winner |
+|---|---|---|---|
+| **Mean Quality Score (/5)** | 4.30 (5/10 perfect) | **4.50 (7/10 perfect)** | **Snippets (+0.20)** |
+| **Head-to-Head (10 queries)** | 1 win, 4 ties, 5 losses | **5 wins**, 4 ties, 1 loss | **Snippets** |
+| **Mean Latency** | 23.12s (max 42.96s) | **20.96s (max 25.86s)** | **Snippets (-9.3%)** |
+| **Total External Calls** | 40 (32 search, 8 fetch) | **29 (29 search, 0 fetch)** | **Snippets (-27.5%)** |
+| **Tavily Credits Used** | 36 (3.60/q) | **29 (2.90/q)** | **Snippets (-19.4%)** |
+
+### Key Engineering Findings
+1. **Why snippet-only won even on deep-spec queries:** Tavily's search endpoint returns *query-targeted excerpts* pulled from deep inside papers and API docs—not short meta descriptions. On SK2 (DeepSeek-R1 distilled benchmarks), snippet-only hit all 6 exact numbers in **14.5s** vs. **43.0s** with full-page escalation.
+2. **Full-page scraping caused ChromaDB chunk dilution:** On **SK10** (`torch.nn.MultiheadAttention`), snippet-only nailed all 4 defaults *and* the exact `(N, S)` `key_padding_mask` shape—whereas escalating 2 full pages flooded the ephemeral ChromaDB index with boilerplate docs chunks and pushed `(N, S)` out of top-k retrieval. The exact same dilution caused an earlier partial miss on **Q20** (which jumped from **3.75/5 in 47.1s** to **5/5 in 16.2s** once full-page fetches dropped from 4 to 0).
+3. **Production decision:** Shipped **snippet-only** as the default retrieval path to maximize grounded accuracy, cut external API calls by **73%**, and eliminate payload-size/context-bloat errors (`413` / `429`), while identifying **1-hop cyclic query refinement** (not full-page scraping) as the right solution for the remaining exact-identifier misses (SK1, SK8).
 
 ## Tech Stack
 
@@ -121,7 +163,7 @@ Cited Answer + Cleanup
 | **Frontend** | Streamlit, SSE token streaming |
 | **Containerization** | Docker + Docker Compose |
 | **Cloud** | AWS EC2 (`ap-south-1`) |
-| **CI / CD** | GitHub Actions (ruff, mypy, pytest, Docker build) |
+| **CI** | GitHub Actions (ruff, mypy, pytest, Docker build) |
 
 ## Project Structure
 
@@ -131,7 +173,7 @@ app/
 │   ├── parser.py           # Extracts sources + raw docs from search results
 │   ├── pipeline.py         # End-to-end orchestration
 │   ├── search_agent.py     # LangGraph state machine
-│   └── search_tool.py      # Tavily search & full-page extraction
+│   └── search_tool.py      # Tavily search & optional full-page extraction
 ├── api/
 │   └── routes.py           # FastAPI routes: /research, /stream, /health, /history
 ├── db/
@@ -156,17 +198,16 @@ tests/
 
 ## How It Works
 
-1. **Structural Check** — Rejects empty, too-short, or non-alphabetic input before any LLM call to save tokens.
+1. **Structural Check** — Rejects empty, too-short, or non-alphabetic input before any LLM call to save tokens (0.11s latency, zero API calls).
 2. **Conversation Memory Management** — Keeps the last 4 raw turns of a session in the LangGraph checkpoint as-is, and folds anything older into a running summary, so long conversations stay bounded without losing earlier context.
-3. **Query Optimization** — An LLM planner reads that summary plus the recent turns (not just the latest message), resolves pronouns and follow-up references into a standalone question, then splits it into 2–3 sub-topics and writes dense keyword queries optimized for both live web and similarity search.
+3. **Query Optimization** — An LLM planner reads that summary plus the recent turns, resolves pronouns and follow-up references into a standalone question, then splits it into 2–3 sub-topics and writes dense keyword queries optimized for both live web and similarity search.
 4. **Validity Check** — Stops immediately if the planner judges the topic doesn't genuinely exist.
-5. **Web Search** — Sub-queries run concurrently against Tavily. Results are deduplicated by URL and low-quality domains are filtered out.
-6. **Sufficiency Check & Escalation** — If snippet content isn't enough, only the thinnest individual sources get a full-page fetch, keeping costs scaled to what's actually missing.
-7. **Cleaning** — Raw text is stripped of boilerplate, spam, and near-duplicates to keep only substantive content.
-8. **Ingestion** — Cleaned text is chunked and embedded into ChromaDB, tagged with `query_id` and `session_id`.
-9. **Retrieval** — Each sub-query independently retrieves its most relevant chunks, which are then merged and deduplicated.
-10. **Answer Generation** — A Groq-hosted LLM streams the answer token-by-token, grounded strictly in context, with inline `(Source: domain.com)` citations. The finished answer is then written back into the same checkpointed thread, so it's available as context for the next turn.
-11. **Cleanup** — The query's vectors are deleted from ChromaDB. Postgres keeps the permanent record.
+5. **Concurrent Web Search** — Sub-queries run concurrently against Tavily in snippet-only mode (proven optimal in our 40-query ablation). Results are deduplicated by URL and low-quality domains are filtered out.
+6. **Cleaning** — Raw text is stripped of boilerplate, spam, and near-duplicates to keep only substantive content.
+7. **Ingestion** — Cleaned text is chunked and embedded into ChromaDB, tagged with `query_id` and `session_id`.
+8. **Retrieval** — Each sub-query independently retrieves its most relevant chunks, which are then merged and deduplicated.
+9. **Answer Generation** — A Groq-hosted LLM streams the answer token-by-token, grounded strictly in context, with inline `(Source: domain.com)` citations. The finished answer is then written back into the same checkpointed thread for the next turn.
+10. **Cleanup** — The query's vectors are deleted from ChromaDB. Postgres keeps the permanent record.
 
 ## Data & Persistence
 
@@ -227,27 +268,28 @@ uv run streamlit run app/static/streamlit_app.py
 
 ## Engineering Highlights
 
-- **Retrieval Contamination** — Initially, filtering ChromaDB by `session_id` let chunks leak between unrelated questions. This was fixed by binding `query_id` to ingestion metadata and retrieval filters.
-- **Cross-Request State Leakage** — Module-level mutable variables caused data bleeding in long-running processes. All per-run state now securely lives inside LangGraph's `AgentState`.
+- **Retrieval Contamination** — Initially, filtering ChromaDB by `session_id` let chunks leak between unrelated questions. Fixed by binding `query_id` to ingestion metadata and retrieval filters.
+- **Cross-Request State Leakage** — Module-level mutable variables caused data bleeding in long-running processes. All per-run state now lives inside LangGraph's `AgentState`.
 - **Neon's 5-Minute Autosuspend** — Silent connection drops were fixed by tuning the SQLAlchemy connection pool (`pool_pre_ping` + `pool_recycle`) to proactively retire stale connections.
-- **Sufficiency ≠ Volume** — Early versions judged content purely by character count. The current logic escalates only specific thin sources instead of assuming "more text = relevant text."
-- **Fragile One-Turn Memory** — Follow-up questions originally depended on a hand-rolled dictionary holding just the previous Q&A, and the query optimizer only ever read the single latest message regardless of what else was stored. Replaced both with a LangGraph-checkpointed rolling window (last 4 turns) plus an auto-summarized history, so the planner can resolve pronouns and multi-hop references across an entire conversation instead of one turn back.
+- **Killing Full-Page Scraping via Ablation** — Built and tuned a deterministic sufficiency-check node to escalate thin sources to full-page scraping, then ran a 40-query benchmark against snippet-only and always-full-page modes. Discovering that full-page scraping diluted ChromaDB top-k recall (causing misses on Q20 and SK10) led to shipping snippet-only as the default—cutting external calls by 73% while improving answer quality.
+- **Fragile One-Turn Memory** — Replaced a hand-rolled one-turn dictionary with a LangGraph-checkpointed rolling window (last 4 turns) plus an auto-summarized history, enabling reliable multi-turn reference resolution across long conversations.
 
 ## What I Learned
 The most challenging part of building this project was improving the quality of the agent's generated answers. Even a small change in one component rippled through every other stage, requiring deliberate, well-considered iteration.
 
-Most of my time went into the query decomposer and optimizer. Comparing approaches made it clear how much additional engineering industrial-grade optimization requires. I focused on building the strongest version achievable for a single developer, learning that quality improvements don't have a natural stopping point, Part of the engineering discipline is deciding where to draw the line and documenting known limitations.
+Running the 40-query retrieval ablation taught me that intuition in LLM engineering is often wrong: adding full-page scraping sounded smarter on paper, yet empirically hurt vector retrieval through chunk dilution. Most of my engineering effort went into the query decomposer, guardrails, and evaluation loop—learning that quality improvements don't have a natural stopping point. Part of engineering discipline is measuring every component, cutting what doesn't earn its cost, and documenting known limitations honestly.
 
 ## Known Limitations & Roadmap
 - Conversation memory lives in a LangGraph SQLite checkpoint that isn't yet on a persisted volume, so it won't survive a container rebuild (only a plain restart).
 - Tavily's `time_range` filters by index freshness, not actual publish date.
+- Single-pass search can still miss exact buried identifiers (e.g., specific NIST sub-control enhancements or isolated paper benchmark tables) when first-pass queries return adjacent pages.
 - Currently running on a single EC2 instance without load balancing.
 - **Planned:**
+  - Add a **1-hop cyclic query-refinement loop** triggered when retrieved snippets miss exact identifier tokens from a sub-query.
+  - Add cross-encoder reranking (`BAAI/bge-reranker-base`) for optional deep-page mode.
   - Move the conversation checkpoint onto a persisted volume (or Postgres) so memory survives redeploys.
-  - Surfacing search-progress events to the frontend UI.
-  - Evaluation harness for retrieval quality.
+  - Surface search-progress events to the frontend UI.
   - JWT authentication for per-user session isolation and rate limiting.
-  - Model comparison toggle (GPT-4o-mini vs Gemini Flash vs Claude Haiku).
 
 ## License
 MIT License
@@ -256,6 +298,6 @@ MIT License
 
 **Omsingh Bais**
 
-Built as a hands-on portfolio project to demonstrate production-grade AI/LLM engineering, multi-agent orchestration, RAG pipeline design, and cloud deployment.
+Built as a hands-on portfolio project to demonstrate production-grade AI/LLM engineering, RAG pipeline design, empirical evaluation, and cloud deployment.
 
 *[GitHub](https://github.com/OmsinghThakur09) | [LinkedIn](https://www.linkedin.com/in/omsingh-bais-77312b22a/)*
