@@ -39,9 +39,8 @@ def _fake_agent_output():
             }
         ]
     }
-    raw_content = []  # no escalated full-page fetches in this run
     sub_queries = ["test query"]
-    return agent_output, raw_content, sub_queries
+    return agent_output, sub_queries
 
 
 def _fake_clean(texts):
